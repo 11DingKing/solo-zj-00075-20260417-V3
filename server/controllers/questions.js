@@ -7,7 +7,7 @@ const { cacheCount, getCachedCount, invalidateCountCache } = require('../utils/r
 const CACHE_KEY_PREFIX = 'questions:count';
 const CACHE_TTL = 30;
 
-const collectAuthorIds = (questions) => {
+const collectAllAuthorIds = (questions) => {
   const authorIds = new Set();
   
   questions.forEach(question => {
@@ -43,137 +43,148 @@ const collectAuthorIds = (questions) => {
   return Array.from(authorIds);
 };
 
-const mapAuthorsToQuestions = (questions, authorsMap) => {
-  return questions.map(question => {
-    const questionObj = question.toObject();
-    
-    if (questionObj.author && authorsMap.has(questionObj.author.toString())) {
-      questionObj.author = authorsMap.get(questionObj.author.toString());
-    }
-    
-    if (questionObj.comments && Array.isArray(questionObj.comments)) {
-      questionObj.comments = questionObj.comments.map(comment => {
-        if (comment.author && authorsMap.has(comment.author.toString())) {
-          comment.author = authorsMap.get(comment.author.toString());
-        }
-        return comment;
-      });
-    }
-    
-    if (questionObj.answers && Array.isArray(questionObj.answers)) {
-      questionObj.answers = questionObj.answers.map(answer => {
-        if (answer.author && authorsMap.has(answer.author.toString())) {
-          answer.author = authorsMap.get(answer.author.toString());
-        }
-        
-        if (answer.comments && Array.isArray(answer.comments)) {
-          answer.comments = answer.comments.map(comment => {
-            if (comment.author && authorsMap.has(comment.author.toString())) {
-              comment.author = authorsMap.get(comment.author.toString());
-            }
-            return comment;
-          });
-        }
-        
-        return answer;
-      });
-    }
-    
-    return questionObj;
-  });
+const convertUserToJSON = (userDoc, includeRole = true) => {
+  const userObj = userDoc.toObject();
+  const result = {
+    id: userObj._id.toString(),
+    username: userObj.username,
+    profilePhoto: userObj.profilePhoto,
+    created: userObj.created
+  };
+  
+  if (includeRole && userObj.role) {
+    result.role = userObj.role;
+  }
+  
+  return result;
 };
 
-const transformQuestionToJSON = (questionObj) => {
-  const obj = { ...questionObj, id: questionObj._id };
-  delete obj._id;
-  delete obj.__v;
+const convertCommentToJSON = (comment, authorsMap) => {
+  const commentObj = comment.toObject ? comment.toObject() : { ...comment };
+  const result = {
+    id: commentObj._id.toString(),
+    body: commentObj.body,
+    created: commentObj.created
+  };
   
-  if (obj.author) {
-    obj.author = { ...obj.author, id: obj.author._id };
-    delete obj.author._id;
-    delete obj.author.__v;
-    delete obj.author.password;
+  if (commentObj.author && authorsMap.has(commentObj.author.toString())) {
+    result.author = authorsMap.get(commentObj.author.toString());
   }
   
-  if (obj.comments && Array.isArray(obj.comments)) {
-    obj.comments = obj.comments.map(comment => {
-      const commentObj = { ...comment, id: comment._id };
-      delete commentObj._id;
-      if (commentObj.author) {
-        commentObj.author = { ...commentObj.author, id: commentObj.author._id };
-        delete commentObj.author._id;
-        delete commentObj.author.__v;
-        delete commentObj.author.password;
-      }
-      return commentObj;
-    });
-  }
-  
-  if (obj.answers && Array.isArray(obj.answers)) {
-    obj.answers = obj.answers.map(answer => {
-      const answerObj = { ...answer, id: answer._id };
-      delete answerObj._id;
-      if (answerObj.author) {
-        answerObj.author = { ...answerObj.author, id: answerObj.author._id };
-        delete answerObj.author._id;
-        delete answerObj.author.__v;
-        delete answerObj.author.password;
-      }
-      
-      if (answerObj.comments && Array.isArray(answerObj.comments)) {
-        answerObj.comments = answerObj.comments.map(comment => {
-          const commentObj = { ...comment, id: comment._id };
-          delete commentObj._id;
-          if (commentObj.author) {
-            commentObj.author = { ...commentObj.author, id: commentObj.author._id };
-            delete commentObj.author._id;
-            delete commentObj.author.__v;
-            delete commentObj.author.password;
-          }
-          return commentObj;
-        });
-      }
-      
-      return answerObj;
-    });
-  }
-  
-  if (obj.votes && Array.isArray(obj.votes)) {
-    obj.votes = obj.votes.map(vote => {
-      return { ...vote };
-    });
-  }
-  
-  return obj;
+  return result;
 };
 
-const getQuestionsWithAuthors = async (query, sortType, limit = null) => {
-  let questionsQuery = Question.find(query).sort(sortType);
-  if (limit) {
-    questionsQuery = questionsQuery.limit(limit);
+const convertAnswerToJSON = (answer, authorsMap) => {
+  const answerObj = answer.toObject ? answer.toObject() : { ...answer };
+  const result = {
+    id: answerObj._id.toString(),
+    text: answerObj.text,
+    score: answerObj.score,
+    created: answerObj.created
+  };
+  
+  if (answerObj.author && authorsMap.has(answerObj.author.toString())) {
+    result.author = authorsMap.get(answerObj.author.toString());
   }
   
-  const questions = await questionsQuery;
+  if (answerObj.votes && Array.isArray(answerObj.votes)) {
+    result.votes = answerObj.votes.map(vote => ({
+      user: vote.user,
+      vote: vote.vote
+    }));
+  } else {
+    result.votes = [];
+  }
   
+  if (answerObj.comments && Array.isArray(answerObj.comments)) {
+    result.comments = answerObj.comments.map(comment => convertCommentToJSON(comment, authorsMap));
+  } else {
+    result.comments = [];
+  }
+  
+  return result;
+};
+
+const convertQuestionToJSON = (question, authorsMap, questionAuthorId) => {
+  const questionObj = question.toObject ? question.toObject() : { ...question };
+  const result = {
+    id: questionObj._id.toString(),
+    title: questionObj.title,
+    text: questionObj.text,
+    tags: questionObj.tags || [],
+    score: questionObj.score,
+    created: questionObj.created,
+    views: questionObj.views
+  };
+  
+  if (questionObj.author && authorsMap.has(questionObj.author.toString())) {
+    result.author = authorsMap.get(questionObj.author.toString());
+  }
+  
+  if (questionObj.votes && Array.isArray(questionObj.votes)) {
+    result.votes = questionObj.votes.map(vote => ({
+      user: vote.user,
+      vote: vote.vote
+    }));
+  } else {
+    result.votes = [];
+  }
+  
+  if (questionObj.comments && Array.isArray(questionObj.comments)) {
+    result.comments = questionObj.comments.map(comment => convertCommentToJSON(comment, authorsMap));
+  } else {
+    result.comments = [];
+  }
+  
+  if (questionObj.answers && Array.isArray(questionObj.answers)) {
+    result.answers = questionObj.answers.map(answer => convertAnswerToJSON(answer, authorsMap));
+  } else {
+    result.answers = [];
+  }
+  
+  return result;
+};
+
+const populateQuestionsWithAuthors = async (questions) => {
   if (questions.length === 0) {
     return [];
   }
   
-  const authorIds = collectAuthorIds(questions);
+  const authorIds = collectAllAuthorIds(questions);
   
   if (authorIds.length === 0) {
-    return questions.map(q => transformQuestionToJSON(q.toObject()));
+    return questions.map(q => {
+      const emptyMap = new Map();
+      return convertQuestionToJSON(q, emptyMap, null);
+    });
   }
   
   const authors = await User.find({ _id: { $in: authorIds } });
-  const authorsMap = new Map();
+  
+  const authorsMapWithRole = new Map();
+  const authorsMapWithoutRole = new Map();
+  
   authors.forEach(author => {
-    authorsMap.set(author._id.toString(), author.toObject());
+    const authorId = author._id.toString();
+    authorsMapWithRole.set(authorId, convertUserToJSON(author, true));
+    authorsMapWithoutRole.set(authorId, convertUserToJSON(author, false));
   });
   
-  const mappedQuestions = mapAuthorsToQuestions(questions, authorsMap);
-  
-  return mappedQuestions.map(q => transformQuestionToJSON(q));
+  return questions.map(question => {
+    const questionAuthorId = question.author ? question.author.toString() : null;
+    
+    const mergedAuthorsMap = new Map();
+    
+    authorsMapWithoutRole.forEach((value, key) => {
+      mergedAuthorsMap.set(key, value);
+    });
+    
+    if (questionAuthorId && authorsMapWithRole.has(questionAuthorId)) {
+      mergedAuthorsMap.set(questionAuthorId, authorsMapWithRole.get(questionAuthorId));
+    }
+    
+    return convertQuestionToJSON(question, mergedAuthorsMap, questionAuthorId);
+  });
 };
 
 const getCountWithCache = async (cacheKey, query) => {
@@ -189,22 +200,11 @@ const getCountWithCache = async (cacheKey, query) => {
 
 exports.loadQuestions = async (req, res, next, id) => {
   try {
-    let question = await Question.findById(id);
+    const question = await Question.findById(id);
     if (!question) return res.status(404).json({ message: 'Question not found.' });
     
-    const authorIds = collectAuthorIds([question]);
-    if (authorIds.length > 0) {
-      const authors = await User.find({ _id: { $in: authorIds } });
-      const authorsMap = new Map();
-      authors.forEach(author => {
-        authorsMap.set(author._id.toString(), author.toObject());
-      });
-      
-      const mappedQuestions = mapAuthorsToQuestions([question], authorsMap);
-      question = transformQuestionToJSON(mappedQuestions[0]);
-    }
-    
-    req.question = question;
+    const populatedQuestions = await populateQuestionsWithAuthors([question]);
+    req.question = populatedQuestions[0];
   } catch (error) {
     if (error.name === 'CastError')
       return res.status(400).json({ message: 'Invalid question id.' });
@@ -225,20 +225,8 @@ exports.createQuestion = asyncWrapper(async (req, res) => {
   
   await invalidateCountCache(`${CACHE_KEY_PREFIX}:*`);
   
-  const authorIds = collectAuthorIds([question]);
-  if (authorIds.length > 0) {
-    const authors = await User.find({ _id: { $in: authorIds } });
-    const authorsMap = new Map();
-    authors.forEach(a => {
-      authorsMap.set(a._id.toString(), a.toObject());
-    });
-    
-    const mappedQuestions = mapAuthorsToQuestions([question], authorsMap);
-    const transformedQuestion = transformQuestionToJSON(mappedQuestions[0]);
-    res.status(201).json(transformedQuestion);
-  } else {
-    res.status(201).json(question);
-  }
+  const populatedQuestions = await populateQuestionsWithAuthors([question]);
+  res.status(201).json(populatedQuestions[0]);
 });
 
 exports.show = asyncWrapper(async (req, res) => {
@@ -249,20 +237,8 @@ exports.show = asyncWrapper(async (req, res) => {
     { new: true }
   );
   
-  const authorIds = collectAuthorIds([question]);
-  if (authorIds.length > 0) {
-    const authors = await User.find({ _id: { $in: authorIds } });
-    const authorsMap = new Map();
-    authors.forEach(author => {
-      authorsMap.set(author._id.toString(), author.toObject());
-    });
-    
-    const mappedQuestions = mapAuthorsToQuestions([question], authorsMap);
-    const transformedQuestion = transformQuestionToJSON(mappedQuestions[0]);
-    res.json(transformedQuestion);
-  } else {
-    res.json(question);
-  }
+  const populatedQuestions = await populateQuestionsWithAuthors([question]);
+  res.json(populatedQuestions[0]);
 });
 
 exports.listQuestions = asyncWrapper(async (req, res) => {
@@ -271,8 +247,9 @@ exports.listQuestions = asyncWrapper(async (req, res) => {
   
   await getCountWithCache(cacheKey, {});
   
-  const questions = await getQuestionsWithAuthors({}, sortType);
-  res.json(questions);
+  const questions = await Question.find({}).sort(sortType);
+  const populatedQuestions = await populateQuestionsWithAuthors(questions);
+  res.json(populatedQuestions);
 });
 
 exports.listByTags = asyncWrapper(async (req, res) => {
@@ -283,8 +260,9 @@ exports.listByTags = asyncWrapper(async (req, res) => {
   
   await getCountWithCache(cacheKey, query);
   
-  const questions = await getQuestionsWithAuthors(query, sortType);
-  res.json(questions);
+  const questions = await Question.find(query).sort(sortType);
+  const populatedQuestions = await populateQuestionsWithAuthors(questions);
+  res.json(populatedQuestions);
 });
 
 exports.listByUser = asyncWrapper(async (req, res) => {
@@ -301,8 +279,9 @@ exports.listByUser = asyncWrapper(async (req, res) => {
   
   await getCountWithCache(cacheKey, query);
   
-  const questions = await getQuestionsWithAuthors(query, sortType, 10);
-  res.json(questions);
+  const questions = await Question.find(query).sort(sortType).limit(10);
+  const populatedQuestions = await populateQuestionsWithAuthors(questions);
+  res.json(populatedQuestions);
 });
 
 exports.removeQuestion = asyncWrapper(async (req, res) => {
