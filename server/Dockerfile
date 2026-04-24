@@ -1,7 +1,7 @@
 FROM node:14-alpine AS deps
 WORKDIR /app
 COPY package*.json ./
-RUN npm install --only=production
+RUN npm install --only=production --registry=https://registry.npmmirror.com
 
 FROM node:14-alpine AS runner
 WORKDIR /app
