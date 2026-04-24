@@ -22,6 +22,12 @@ const questionSchema = new Schema({
   views: { type: Number, default: 0 }
 });
 
+questionSchema.index({ tags: 1 });
+questionSchema.index({ created: -1 });
+questionSchema.index({ score: -1 });
+questionSchema.index({ author: 1, created: -1 });
+questionSchema.index({ tags: 1, created: -1 });
+
 questionSchema.set('toJSON', { getters: true });
 
 questionSchema.options.toJSON.transform = (doc, ret) => {
@@ -80,12 +86,13 @@ questionSchema.methods = {
   }
 };
 
-questionSchema.pre(/^find/, function () {
-  this.populate('author')
+questionSchema.statics.populateFull = function (query) {
+  return query
+    .populate('author')
     .populate('comments.author', '-role')
     .populate('answers.author', '-role')
     .populate('answers.comments.author', '-role');
-});
+};
 
 questionSchema.pre('save', function (next) {
   this.wasNew = this.isNew;
